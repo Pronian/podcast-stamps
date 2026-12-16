@@ -66,6 +66,18 @@ describe('/+page.svelte', () => {
 		await expect.element(compactBtn).not.toBeDisabled();
 	});
 
+	it('should link to the player', async () => {
+		await render(Page);
+
+		await expect.element(page.getByRole('link', { name: 'Player' })).toHaveAttribute('href', '/player');
+	});
+
+	it('should not show open in player initially', async () => {
+		await render(Page);
+
+		await expect.element(page.getByRole('button', { name: 'Open in Player' })).not.toBeInTheDocument();
+	});
+
 	it('should not show output section initially', async () => {
 		await render(Page);
 

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { countTokens } from 'gpt-tokenizer';
+	import { resolve } from '$app/paths';
 	import { compactTranscript as compactTranscriptUtil, cleanPastedTimestamps } from '#lib/utils/transcript.js';
+	import { saveChapters } from '#lib/utils/player-storage.js';
 	import { getTranscript } from '#lib/transcript.remote.js';
 
 	let transcript = $state('');
@@ -172,12 +174,19 @@
 			// Ignore copy errors
 		}
 	}
+
+	function openInPlayer() {
+		if (isStreaming) return;
+		saveChapters(displayText);
+		window.open(resolve('/player'), '_blank', 'noopener');
+	}
 </script>
 
 <main>
 	<header>
 		<h1>Podcast Stamps</h1>
 		<p class="subtitle">Generate timestamped show notes from YouTube transcripts</p>
+		<a class="nav-link" href={resolve('/player')}>Player</a>
 	</header>
 
 	<section class="youtube-section">
@@ -227,7 +236,7 @@
 
 	<div class="actions">
 		<button class="compact-btn" onclick={compactTranscript} disabled={!canCompact}> Compact Transcript </button>
-		<button class="generate-btn" onclick={generate} disabled={!canGenerate}>
+		<button class="generate-btn primary-btn" onclick={generate} disabled={!canGenerate}>
 			{#if isStreaming}
 				<span class="spinner"></span>
 				Generating...
@@ -249,9 +258,9 @@
 				<label for="output">Generated Timestamps</label>
 				{#if hasGenerations}
 					<div class="nav-controls">
-						<button class="nav-btn" onclick={goToPrev} disabled={!canGoPrev} aria-label="Previous generation"
-							>&lt;</button
-						>
+						<button class="nav-btn" onclick={goToPrev} disabled={!canGoPrev} aria-label="Previous generation">
+							&lt;
+						</button>
 						<span class="nav-indicator">{currentIndex + 1} / {generations.length}</span>
 						<button class="nav-btn" onclick={goToNext} disabled={!canGoNext} aria-label="Next generation">&gt;</button>
 					</div>
@@ -283,6 +292,11 @@
 					{/if}
 				</button>
 			</div>
+			<div class="output-actions">
+				<button class="open-player-btn primary-btn" onclick={openInPlayer} disabled={isStreaming}>
+					Open in Player
+				</button>
+			</div>
 			{#if isStreaming}
 				<div class="streaming-indicator">
 					<span class="dot"></span>
@@ -306,9 +320,31 @@
 	}
 
 	header {
+		position: relative;
 		text-align: center;
 		padding-block-end: var(--spacing-md);
 		border-block-end: 1px solid var(--color-border);
+
+		& .nav-link {
+			position: absolute;
+			inset-block-start: 0.4rem;
+			inset-inline-end: 0;
+			padding: var(--spacing-xs) var(--spacing-md);
+			border: 1px solid var(--color-border);
+			border-radius: var(--radius-sm);
+			color: var(--color-text);
+			font-size: 0.85rem;
+			font-weight: 600;
+			text-decoration: none;
+			transition:
+				border-color 0.15s,
+				background-color 0.15s;
+
+			&:hover {
+				border-color: var(--color-accent);
+				background: color-mix(in oklch, var(--color-accent), transparent 85%);
+			}
+		}
 
 		& h1 {
 			margin: 0;
@@ -513,38 +549,44 @@
 				cursor: not-allowed;
 			}
 		}
+	}
 
-		& .generate-btn {
-			display: inline-flex;
-			align-items: center;
-			gap: var(--spacing-sm);
-			padding: var(--spacing-sm) var(--spacing-xl);
-			background: var(--color-accent);
-			color: #000;
-			border: none;
-			border-radius: var(--radius);
-			font-size: 1rem;
-			font-weight: 700;
-			cursor: pointer;
-			transition:
-				background-color 0.15s,
-				opacity 0.15s,
-				scale 0.1s;
+	/* Primary action buttons */
+	.primary-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--spacing-sm);
+		padding: var(--spacing-sm) var(--spacing-xl);
+		background: var(--color-accent);
+		color: #000;
+		border: none;
+		border-radius: var(--radius);
+		font-size: 1rem;
+		font-weight: 700;
+		cursor: pointer;
+		transition:
+			background-color 0.15s,
+			opacity 0.15s,
+			scale 0.1s;
 
-			&:hover:not(:disabled) {
-				background: var(--color-accent-hover);
-				scale: 1.02;
-			}
-
-			&:active:not(:disabled) {
-				scale: 0.98;
-			}
-
-			&:disabled {
-				opacity: 0.5;
-				cursor: not-allowed;
-			}
+		&:hover:not(:disabled) {
+			background: var(--color-accent-hover);
+			scale: 1.02;
 		}
+
+		&:active:not(:disabled) {
+			scale: 0.98;
+		}
+
+		&:disabled {
+			opacity: 0.5;
+			cursor: not-allowed;
+		}
+	}
+
+	.output-actions {
+		display: flex;
+		justify-content: center;
 	}
 
 	/* Spinner */

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import '@fontsource-variable/jetbrains-mono/wght.css';
+	import '@fontsource-variable/roboto/wght.css';
 	import favicon from '#lib/assets/favicon.svg';
 	import type { Snippet } from 'svelte';
 
@@ -20,6 +22,7 @@
 			--color-accent: #f59e0b;
 			--color-accent-hover: #d97706;
 			--color-accent-dim: oklch(0.65 0.15 70);
+			--color-chapter-active: hsl(38 92% 75% / 1);
 			--color-text: #f0f0f0;
 			--color-text-muted: #888;
 			--color-border: #333;
@@ -34,7 +37,8 @@
 			--radius: 0.5rem;
 			--radius-sm: 0.25rem;
 
-			--font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+			--font-sans: 'Roboto Variable', Roboto, system-ui, -apple-system, sans-serif;
+			--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
 		}
 
 		*,
@@ -48,10 +52,7 @@
 			padding: 0;
 			background: var(--color-bg);
 			color: var(--color-text);
-			font-family:
-				system-ui,
-				-apple-system,
-				sans-serif;
+			font-family: var(--font-sans);
 			line-height: 1.6;
 			min-height: 100dvh;
 		}
