@@ -2,7 +2,7 @@ const FILLER_WORDS = new Set(['um', 'uh', 'ah', 'oh', 'hmm', 'mm', 'hm', 'eh', '
 
 const TIMESTAMP_REGEX = /^(\d{2}:\d{2}:\d{2})\s+(.+)$/;
 const BRACKET_TIMESTAMP_REGEX = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g;
-const MIN_LINE_LENGTH = 25;
+const MIN_LINE_LENGTH = 35;
 
 const PROFANITY_REGEX = /\[\s*_+\s*\]/g;
 const DUPLICATE_WORD_REGEX = /\b(\w+)(?:\s+\1\b)+/gi;

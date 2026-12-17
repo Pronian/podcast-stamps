@@ -59,11 +59,26 @@ describe('compactTranscript', () => {
 		expect(lines[0]).toContain('I agree completely');
 	});
 
-	it('does not concatenate lines with 25 or more chars of text', () => {
-		const input = ['00:00:01 This sentence is over twenty five', '00:00:02 This sentence is over twenty five'].join(
-			'\n',
-		);
-		expect(compactTranscript(input).split('\n')).toHaveLength(2);
+	it('merges lines with fewer than 35 characters into the previous timestamp line', () => {
+		const short = 'A line that is exactly thirty-four';
+		expect(short).toHaveLength(34);
+		const input = ['00:00:01 This is a long enough sentence to stand on its own', `00:00:02 ${short}`].join('\n');
+
+		const lines = compactTranscript(input).split('\n');
+
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toMatch(/^00:00:01 .* A line that is exactly thirty-four$/);
+	});
+
+	it('does not concatenate lines with 35 or more chars of text', () => {
+		const long = 'This one has thirty-five characters';
+		expect(long).toHaveLength(35);
+		const input = ['00:00:01 This is a long enough sentence to stand on its own', `00:00:02 ${long}`].join('\n');
+
+		const lines = compactTranscript(input).split('\n');
+
+		expect(lines).toHaveLength(2);
+		expect(lines[1]).toBe(`00:00:02 ${long}`);
 	});
 
 	it('concatenates multiple consecutive short lines into the same previous line', () => {

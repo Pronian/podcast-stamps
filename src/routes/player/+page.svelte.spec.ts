@@ -51,6 +51,10 @@ function currentVideoTime(): number {
 	return document.querySelector('video')?.currentTime ?? -1;
 }
 
+function pressPlay(): Promise<void> {
+	return page.getByRole('group', { name: 'Playback controls' }).getByRole('button', { name: 'Play' }).click();
+}
+
 describe('/player/+page.svelte', () => {
 	beforeEach(() => {
 		localStorage.clear();
@@ -167,14 +171,100 @@ describe('/player/+page.svelte', () => {
 		await expect.element(page.getByText('0:00:40 / 0:01:00 (66.7%, including skipped 56.5%)')).toBeInTheDocument();
 	}, 15000);
 
+	/*
+	 * Playback tests. The episode is 60 seconds long and plays in real time, so each skipped
+	 * section is followed by a chapter near the end: reaching it within the poll timeout is only
+	 * possible by skipping, never by playing through. The opposite checks, that a section plays,
+	 * look for the playhead inside it instead.
+	 */
+
+	it('should skip a marked chapter when playback begins inside it', async () => {
+		await render(Page);
+		await loadVideo();
+		await page.getByRole('textbox', { name: 'Chapters' }).fill('0:00 💩 Skipped\n0:50 Clean');
+
+		await pressPlay();
+
+		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(50);
+	}, 15000);
+
 	it('should skip a marked chapter when playback walks into it', async () => {
 		await render(Page);
 		await loadVideo();
-		await page.getByRole('textbox', { name: 'Chapters' }).fill('0:00 💩 Skipped\n0:04 Clean');
+		await page.getByRole('textbox', { name: 'Chapters' }).fill('0:00 Start\n0:02 💩 Marked\n0:50 Clean');
 
-		await page.getByRole('group', { name: 'Playback controls' }).getByRole('button', { name: 'Play' }).click();
+		await pressPlay();
 
-		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(4);
+		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(50);
+	}, 15000);
+
+	it('should skip a marked parent that follows unmarked sub-items', async () => {
+		await render(Page);
+		await loadVideo();
+		await page
+			.getByRole('textbox', { name: 'Chapters' })
+			.fill('0:00 Parent A\n  0:02 - Sub A1\n  0:04 - Sub A2\n0:06 💩 Parent B\n0:50 Parent C');
+		// Start inside the last unmarked sub-item, two seconds ahead of the marked parent.
+		await page.getByRole('button', { name: '0:00:04 Sub A2' }).click();
+
+		await pressPlay();
+
+		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(50);
+	}, 15000);
+
+	it('should skip the sub-items of a marked chapter along with it', async () => {
+		await render(Page);
+		await loadVideo();
+		// The first sub-item starts 18 seconds into its parent, so skipping only the sub-item
+		// would take longer than the poll allows: the parent itself has to be skipped.
+		await page
+			.getByRole('textbox', { name: 'Chapters' })
+			.fill('0:00 Start\n0:02 💩 Parent\n  0:20 - Child\n0:50 After');
+
+		await pressPlay();
+
+		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(50);
+	}, 15000);
+
+	it('should play a marked chapter that was clicked', async () => {
+		await render(Page);
+		await loadVideo();
+		await page.getByRole('textbox', { name: 'Chapters' }).fill('0:00 Start\n0:02 💩 Marked\n0:50 After');
+
+		await page.getByRole('button', { name: '0:00:02 💩 Marked' }).click();
+		await pressPlay();
+
+		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(3);
+		expect(currentVideoTime()).toBeLessThan(50);
+	}, 15000);
+
+	it('should play the sub-items of a marked chapter that was clicked', async () => {
+		await render(Page);
+		await loadVideo();
+		await page
+			.getByRole('textbox', { name: 'Chapters' })
+			.fill('0:00 Start\n0:02 💩 Parent\n  0:04 - Child\n0:50 Clean');
+
+		await page.getByRole('button', { name: '0:00:02 💩 Parent' }).click();
+		await pressPlay();
+
+		// Choosing the parent plays its whole section: playback passes through the child at 0:04.
+		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(4.5);
+		expect(currentVideoTime()).toBeLessThan(50);
+	}, 15000);
+
+	it('should play only the marked sub-item that was clicked, then skip on', async () => {
+		await render(Page);
+		await loadVideo();
+		await page
+			.getByRole('textbox', { name: 'Chapters' })
+			.fill('0:00 💩 Parent\n  0:02 - Child\n  0:04 - Child 2\n0:50 After');
+
+		await page.getByRole('button', { name: '0:00:02 Child' }).click();
+		await pressPlay();
+
+		// The sibling sub-item at 0:04 was not chosen, so playback moves on from there.
+		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(50);
 	}, 15000);
 
 	it('should adjust the speed with the wheel, the keyboard and a click', async () => {
@@ -185,7 +275,7 @@ describe('/player/+page.svelte', () => {
 		await userEvent.wheel(chip, { delta: { y: -100 } });
 		await expect.element(chip).toHaveTextContent('1.05×');
 
-		// Steps are rate-limited to one per 80ms, so give the limiter time to re-arm.
+		// Wheel and keyboard share one rate limiter, so give it time to re-arm.
 		await new Promise((resolve) => setTimeout(resolve, 150));
 		await userEvent.keyboard(']');
 		await expect.element(chip).toHaveTextContent('1.10×');
@@ -194,13 +284,14 @@ describe('/player/+page.svelte', () => {
 		await expect.element(chip).toHaveTextContent('1.00×');
 	}, 15000);
 
-	it('should mark the hovered chapter for skipping with S, and unmark it again', async () => {
+	it('should mark the hovered chapter for skipping with S, taking its sub-items along', async () => {
 		await render(Page);
 		const textarea = page.getByRole('textbox', { name: 'Chapters' });
 		// Focus stays in the textarea after editing: hovering a row must still make S act on it.
 		await textarea.fill(SAMPLE);
 		await expect.element(textarea).toHaveFocus();
 		const chapter = page.getByRole('button', { name: /Extraction genre/ });
+		const subItem = page.getByRole('button', { name: /Marathon PvE\/roguelike approach/ });
 		const marked = SAMPLE.replace('00:38:25 🎲 Extraction', '00:38:25 💩 🎲 Extraction');
 
 		await chapter.hover();
@@ -208,11 +299,15 @@ describe('/player/+page.svelte', () => {
 
 		await expect.element(chapter).toHaveClass('skipped');
 		await expect.element(textarea).toHaveValue(marked);
-		await expect.element(page.getByText('6 chapters · 3 skip marked')).toBeInTheDocument();
+		// The sub-item follows its parent: dimmed, but its line gains no marker of its own.
+		await expect.element(subItem).toHaveClass('skipped');
+		await expect.element(subItem).not.toHaveTextContent('💩');
+		await expect.element(page.getByText('6 chapters · 4 skip marked')).toBeInTheDocument();
 
 		await userEvent.keyboard('s');
 
 		await expect.element(chapter).not.toHaveClass('skipped');
+		await expect.element(subItem).not.toHaveClass('skipped');
 		await expect.element(textarea).toHaveValue(SAMPLE);
 	}, 15000);
 

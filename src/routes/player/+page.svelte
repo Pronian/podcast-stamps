@@ -11,8 +11,9 @@
 		findActiveChapterIndex,
 		findNextUnskippedIndex,
 		formatTimestamp,
+		isChosenToPlay,
 		parseChapters,
-		setChapterSkipped,
+		setChapterMarked,
 		unskippedProgressPercent,
 	} from '#lib/utils/chapters.js';
 	import { PLAYER_CHAPTERS_KEY, loadChapters, loadSpeed, saveChapters, saveSpeed } from '#lib/utils/player-storage.js';
@@ -21,7 +22,7 @@
 	const MIN_SPEED = 0.25;
 	const MAX_SPEED = 4;
 	const SPEED_STEP = 0.05;
-	const SPEED_STEP_INTERVAL_MS = 80;
+	const SPEED_STEP_INTERVAL_MS = 50;
 	/** Moving further than this between two ticks can only be the result of a seek. */
 	const SEEK_JUMP_SECONDS = 1.5;
 	/** After the video ends, a restart that lands this close to the start counts as natural playback. */
@@ -135,7 +136,8 @@
 	 * Skip engine. Playback is sampled every animation frame while playing (and on every
 	 * `timeupdate`, which keeps working in background tabs). A chapter is skipped only when
 	 * playback walks into it; arriving by seek — a chapter click, the skip buttons, the native
-	 * scrubber — is an explicit choice to play it, until playback leaves that chapter.
+	 * scrubber — is an explicit choice to play it, until playback leaves that chapter. Sub-items
+	 * are skipped along with a marked parent, and playing that parent by choice covers them too.
 	 */
 	let previousTime = 0;
 	let lastActiveIndex = -1;
@@ -164,7 +166,7 @@
 		const chapter = parsed.chapters[index];
 		if (jumped) {
 			optedInIndex = chapter?.isSkipped ? index : -1;
-		} else if (chapter?.isSkipped && !video.paused && index !== optedInIndex) {
+		} else if (chapter?.isSkipped && !video.paused && !isChosenToPlay(parsed.chapters, index, optedInIndex)) {
 			const next = findNextUnskippedIndex(parsed.chapters, index);
 			if (next === -1) video.pause();
 			seekTo(next === -1 ? video.duration : parsed.chapters[next].start);
@@ -212,7 +214,7 @@
 	function toggleChapterSkip() {
 		const index = skipToggleTarget;
 		if (index < 0) return;
-		chaptersText = setChapterSkipped(chaptersText, parsed.chapters, index, !parsed.chapters[index]?.isSkipped);
+		chaptersText = setChapterMarked(chaptersText, parsed.chapters, index, !parsed.chapters[index]?.isMarked);
 	}
 
 	function setSpeed(value: number) {

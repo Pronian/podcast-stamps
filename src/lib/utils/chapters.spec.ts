@@ -5,8 +5,9 @@ import {
 	findNextUnskippedIndex,
 	formatTimestamp,
 	groupChapters,
+	isChosenToPlay,
 	parseChapters,
-	setChapterSkipped,
+	setChapterMarked,
 	skippedSecondsBefore,
 	unskippedProgressPercent,
 } from './chapters';
@@ -40,7 +41,38 @@ describe('parseChapters', () => {
 	it('marks chapters whose title contains the skip marker anywhere', () => {
 		const { chapters } = parseChapters(SAMPLE);
 
+		expect(chapters.map((chapter) => chapter.isMarked)).toEqual([false, false, true, false, true, false]);
 		expect(chapters.map((chapter) => chapter.isSkipped)).toEqual([false, false, true, false, true, false]);
+	});
+
+	it('records the top-level chapter each sub-item belongs to', () => {
+		const { chapters } = parseChapters(SAMPLE);
+
+		expect(chapters.map((chapter) => chapter.parentIndex)).toEqual([-1, 0, -1, -1, 3, 3]);
+	});
+
+	it('skips the sub-items of a marked chapter without marking them', () => {
+		const { chapters } = parseChapters(
+			[
+				'00:00:00 Clean',
+				'00:01:00 💩 Sponsor',
+				'  00:01:30 - First ad read',
+				'  00:02:00 - 💩 Second ad read',
+				'  00:02:30 - Third ad read',
+				'00:03:00 After',
+			].join('\n'),
+		);
+
+		expect(chapters.map((chapter) => chapter.parentIndex)).toEqual([-1, -1, 1, 1, 1, -1]);
+		expect(chapters.map((chapter) => chapter.isMarked)).toEqual([false, true, false, true, false, false]);
+		expect(chapters.map((chapter) => chapter.isSkipped)).toEqual([false, true, true, true, true, false]);
+	});
+
+	it('lets sub-items before the first top-level chapter stand on their own', () => {
+		const { chapters } = parseChapters('  00:00:01 💩 Orphan\n  00:00:02 - Sibling\n00:00:03 Parent');
+
+		expect(chapters.map((chapter) => chapter.parentIndex)).toEqual([-1, -1, -1]);
+		expect(chapters.map((chapter) => chapter.isSkipped)).toEqual([true, false, false]);
 	});
 
 	it('accepts M:SS, MM:SS and H:MM:SS stamps with optional brackets', () => {
@@ -118,6 +150,52 @@ describe('findNextUnskippedIndex', () => {
 	it('returns -1 when only marked chapters remain', () => {
 		expect(findNextUnskippedIndex(chapters, 2)).toBe(-1);
 	});
+
+	it('steps over the sub-items of a marked chapter', () => {
+		const { chapters } = parseChapters('00:00:00 💩 A\n  00:00:10 - A1\n  00:00:15 - A2\n00:00:20 B');
+
+		expect(findNextUnskippedIndex(chapters, 0)).toBe(3);
+		expect(findNextUnskippedIndex(chapters, 1)).toBe(3);
+		expect(findNextUnskippedIndex(chapters, 2)).toBe(3);
+	});
+});
+
+describe('isChosenToPlay', () => {
+	// "Intro" has the sub-items "One" and "Two"; "Sponsor" is marked and has the sub-item "Ad".
+	const { chapters } = parseChapters(
+		[
+			'00:00:00 Intro',
+			'  00:00:10 - One',
+			'  00:00:20 - Two',
+			'00:00:30 💩 Sponsor',
+			'  00:00:40 - Ad',
+			'00:01:00 Outro',
+		].join('\n'),
+	);
+
+	it('chooses nothing when no chapter was opted into', () => {
+		// A top-level chapter has no parent (-1), which must not be mistaken for the opted-in
+		// chapter just because "nothing chosen" is -1 as well.
+		expect(isChosenToPlay(chapters, 0, -1)).toBe(false);
+		expect(isChosenToPlay(chapters, 3, -1)).toBe(false);
+		expect(isChosenToPlay(chapters, 4, -1)).toBe(false);
+	});
+
+	it('chooses the chapter that was opted into', () => {
+		expect(isChosenToPlay(chapters, 3, 3)).toBe(true);
+		expect(isChosenToPlay(chapters, 4, 4)).toBe(true);
+	});
+
+	it('extends a chosen chapter to its sub-items', () => {
+		expect(isChosenToPlay(chapters, 4, 3)).toBe(true);
+	});
+
+	it('does not extend to the parent, to other chapters, or past the section', () => {
+		expect(isChosenToPlay(chapters, 3, 4)).toBe(false);
+		expect(isChosenToPlay(chapters, 1, 3)).toBe(false);
+		expect(isChosenToPlay(chapters, 5, 3)).toBe(false);
+		expect(isChosenToPlay(chapters, 4, 5)).toBe(false);
+	});
 });
 
 describe('chapterProgress', () => {
@@ -160,6 +238,13 @@ describe('skippedSecondsBefore', () => {
 	it('uses the video duration as the end of the last chapter', () => {
 		expect(skippedSecondsBefore(chapters, Number.POSITIVE_INFINITY, 45)).toBe(25);
 	});
+
+	it('counts the sub-items of a marked chapter as skipped', () => {
+		const { chapters } = parseChapters('00:00:00 A\n00:00:10 💩 B\n  00:00:20 - B1\n00:00:30 C');
+
+		expect(skippedSecondsBefore(chapters, 25, 40)).toBe(15);
+		expect(skippedSecondsBefore(chapters, 40, 40)).toBe(20);
+	});
 });
 
 describe('unskippedProgressPercent', () => {
@@ -177,6 +262,16 @@ describe('unskippedProgressPercent', () => {
 		expect(unskippedProgressPercent(chapters, 15, 50)).toBe(50);
 	});
 
+	it('treats the sub-items of a marked chapter as taking no time either', () => {
+		const { chapters } = parseChapters('00:00:00 A\n00:00:10 💩 B\n  00:00:20 - B1\n00:00:30 C');
+
+		// Unmarked content: 0–10 and 30–40, so 20 seconds in total.
+		expect(unskippedProgressPercent(chapters, 5, 40)).toBe(25);
+		expect(unskippedProgressPercent(chapters, 15, 40)).toBe(50);
+		expect(unskippedProgressPercent(chapters, 25, 40)).toBe(50);
+		expect(unskippedProgressPercent(chapters, 40, 40)).toBe(100);
+	});
+
 	it('is null when nothing can be measured', () => {
 		expect(unskippedProgressPercent(chapters, 10, 0)).toBeNull();
 		expect(unskippedProgressPercent(chapters, 10, Number.NaN)).toBeNull();
@@ -189,7 +284,7 @@ describe('unskippedProgressPercent', () => {
 	});
 });
 
-describe('setChapterSkipped', () => {
+describe('setChapterMarked', () => {
 	// Chapter 0 is "Stage Tour" (line 1), chapter 1 is the marked "Call of Duty" (line 2), chapter 2 is "Third".
 	const SOURCE = [
 		'Intro text',
@@ -204,7 +299,7 @@ describe('setChapterSkipped', () => {
 	});
 
 	it('adds the marker and a space before the title, leaving the rest of the line alone', () => {
-		expect(setChapterSkipped(SOURCE, chapters, 0, true).split('\n')).toEqual([
+		expect(setChapterMarked(SOURCE, chapters, 0, true).split('\n')).toEqual([
 			'Intro text',
 			'00:00:10 💩 Stage Tour impressions',
 			'  00:00:20 - 💩 Call of Duty DMZ',
@@ -215,39 +310,64 @@ describe('setChapterSkipped', () => {
 	it('adds the marker after the bullet on sub-items', () => {
 		const { chapters } = parseChapters('00:00:00 A\n  00:00:10 - Child');
 
-		expect(setChapterSkipped('00:00:00 A\n  00:00:10 - Child', chapters, 1, true)).toBe(
+		expect(setChapterMarked('00:00:00 A\n  00:00:10 - Child', chapters, 1, true)).toBe(
 			'00:00:00 A\n  00:00:10 - 💩 Child',
 		);
 	});
 
+	it('marks a chapter without writing markers into its sub-items', () => {
+		const text = '00:00:00 Parent\n  00:00:10 - Child\n  00:00:20 - 💩 Already marked';
+
+		expect(setChapterMarked(text, parseChapters(text).chapters, 0, true)).toBe(
+			'00:00:00 💩 Parent\n  00:00:10 - Child\n  00:00:20 - 💩 Already marked',
+		);
+	});
+
+	it('releases the sub-items when their parent is unmarked', () => {
+		const text = '00:00:00 💩 Parent\n  00:00:10 - Child';
+		const unmarked = setChapterMarked(text, parseChapters(text).chapters, 0, false);
+
+		expect(unmarked).toBe('00:00:00 Parent\n  00:00:10 - Child');
+		expect(parseChapters(unmarked).chapters.map((chapter) => chapter.isSkipped)).toEqual([false, false]);
+	});
+
+	it('gives a sub-item of a marked chapter a marker of its own, and takes it away again', () => {
+		const text = '00:00:00 💩 Parent\n  00:00:10 - Child';
+		const marked = '00:00:00 💩 Parent\n  00:00:10 - 💩 Child';
+
+		expect(setChapterMarked(text, parseChapters(text).chapters, 1, true)).toBe(marked);
+		// Without its own marker the sub-item is skipped only through its parent.
+		expect(setChapterMarked(marked, parseChapters(marked).chapters, 1, false)).toBe(text);
+	});
+
 	it('removes the marker together with the space that followed it', () => {
-		expect(setChapterSkipped(SOURCE, chapters, 1, false).split('\n')[2]).toBe('  00:00:20 - Call of Duty DMZ');
+		expect(setChapterMarked(SOURCE, chapters, 1, false).split('\n')[2]).toBe('  00:00:20 - Call of Duty DMZ');
 	});
 
 	it('keeps other emojis and tidies the spaces around a removed marker', () => {
 		const text = '00:00:00 💩🏆 Awards\n00:01:00 A 💩 B';
 		const { chapters } = parseChapters(text);
 
-		expect(setChapterSkipped(text, chapters, 0, false).split('\n')[0]).toBe('00:00:00 🏆 Awards');
-		expect(setChapterSkipped(text, chapters, 1, false).split('\n')[1]).toBe('00:01:00 A B');
+		expect(setChapterMarked(text, chapters, 0, false).split('\n')[0]).toBe('00:00:00 🏆 Awards');
+		expect(setChapterMarked(text, chapters, 1, false).split('\n')[1]).toBe('00:01:00 A B');
 	});
 
 	it('returns the text unchanged when the chapter already has that state', () => {
-		expect(setChapterSkipped(SOURCE, chapters, 0, false)).toBe(SOURCE);
-		expect(setChapterSkipped(SOURCE, chapters, 1, true)).toBe(SOURCE);
+		expect(setChapterMarked(SOURCE, chapters, 0, false)).toBe(SOURCE);
+		expect(setChapterMarked(SOURCE, chapters, 1, true)).toBe(SOURCE);
 	});
 
 	it('returns the text unchanged for an unknown chapter', () => {
-		expect(setChapterSkipped(SOURCE, chapters, 99, true)).toBe(SOURCE);
-		expect(setChapterSkipped(SOURCE, chapters, -1, true)).toBe(SOURCE);
+		expect(setChapterMarked(SOURCE, chapters, 99, true)).toBe(SOURCE);
+		expect(setChapterMarked(SOURCE, chapters, -1, true)).toBe(SOURCE);
 	});
 
 	it('preserves CRLF line endings', () => {
 		const text = '00:00:00 A\r\n00:00:10 💩 B\r\n';
 		const { chapters } = parseChapters(text);
 
-		expect(setChapterSkipped(text, chapters, 0, true)).toBe('00:00:00 💩 A\r\n00:00:10 💩 B\r\n');
-		expect(setChapterSkipped(text, chapters, 1, false)).toBe('00:00:00 A\r\n00:00:10 B\r\n');
+		expect(setChapterMarked(text, chapters, 0, true)).toBe('00:00:00 💩 A\r\n00:00:10 💩 B\r\n');
+		expect(setChapterMarked(text, chapters, 1, false)).toBe('00:00:00 A\r\n00:00:10 B\r\n');
 	});
 });
 

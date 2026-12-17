@@ -9,7 +9,7 @@ Create a clean, hierarchical list of chapters that summarizes the episode's cont
 **General Guidelines:**
 
 1.  **Timestamps:** Use the format `HH:MM:SS`. Always mark the timestamp where the topic _begins_.
-2.  **Ad Reads:** **CRITICAL:** Completely ignore all advertisement segments. Do not include them in the output.
+2.  **Ad Reads:** **CRITICAL:** Always mark advertisement segments with `💩 AD (Product Name)`.
 3.  **Tone:** Keep descriptions concise, neutral, and professional.
 
 **Structural & Formatting Rules:**
@@ -57,6 +57,7 @@ HH:MM:SS - [Personal Story A]
 HH:MM:SS - [Personal Story B]
 HH:MM:SS [Game Title A] visual style
 HH:MM:SS [Game Title B] improvements since last patch
+HH:MM:SS 💩 AD (Product Name)
 HH:MM:SS [Emoji] [Feature Segment Name/Event]
 HH:MM:SS - [Sub-point/Game Announcement 1]
 HH:MM:SS - [Sub-point/Game Announcement 2]

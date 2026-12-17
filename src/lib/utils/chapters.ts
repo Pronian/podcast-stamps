@@ -14,7 +14,14 @@ export interface Chapter {
 	title: string;
 	/** The line was indented or bulleted */
 	isSubItem: boolean;
+	/**
+	 * The top-level chapter this sub-item belongs to, or -1 for top-level chapters and for
+	 * sub-items that appear before the first top-level chapter.
+	 */
+	parentIndex: number;
 	/** The title contains the skip marker */
+	isMarked: boolean;
+	/** Skipped during normal playback: marked itself, or a sub-item of a marked chapter */
 	isSkipped: boolean;
 }
 
@@ -37,6 +44,8 @@ const TITLE_GROUP = 4;
 
 export function parseChapters(text: string): ParsedChapters {
 	const chapters: Chapter[] = [];
+	/** The top-level chapter that the sub-items that follow belong to. */
+	let parentIndex = -1;
 	let ignored = 0;
 	let lineNumber = 0;
 
@@ -53,6 +62,10 @@ export function parseChapters(text: string): ParsedChapters {
 		const [, indent, stamp, bullet, title] = match;
 		const start = parseTimestamp(stamp);
 		const cleanTitle = title.trim();
+		const isSubItem = indent.length > 0 || bullet !== undefined;
+		const isMarked = cleanTitle.includes(SKIP_MARKER);
+		const parent = isSubItem ? chapters[parentIndex] : undefined;
+		if (!isSubItem) parentIndex = chapters.length;
 
 		chapters.push({
 			index: chapters.length,
@@ -60,8 +73,11 @@ export function parseChapters(text: string): ParsedChapters {
 			start,
 			timestamp: formatTimestamp(start),
 			title: cleanTitle,
-			isSubItem: indent.length > 0 || bullet !== undefined,
-			isSkipped: cleanTitle.includes(SKIP_MARKER),
+			isSubItem,
+			parentIndex: isSubItem ? parentIndex : -1,
+			isMarked,
+			// Sub-items are skipped along with their parent, without each needing its own marker.
+			isSkipped: isMarked || Boolean(parent?.isMarked),
 		});
 	}
 
@@ -71,11 +87,12 @@ export function parseChapters(text: string): ParsedChapters {
 /**
  * Returns `text` with the source line of chapter `index` rewritten so its title starts with
  * the skip marker (followed by a space) or no longer contains it. Everything else on the line
- * — indentation, brackets, bullet, trailing space — and every other line is left untouched.
+ * — indentation, brackets, bullet, trailing space — and every other line is left untouched,
+ * so marking a chapter does not write markers into its sub-items.
  */
-export function setChapterSkipped(text: string, chapters: Chapter[], index: number, skipped: boolean): string {
+export function setChapterMarked(text: string, chapters: Chapter[], index: number, marked: boolean): string {
 	const chapter = chapters[index];
-	if (!chapter || chapter.isSkipped === skipped) return text;
+	if (!chapter || chapter.isMarked === marked) return text;
 
 	const line = findLine(text, chapter.line);
 	const match = line && CHAPTER_REGEX.exec(line.text);
@@ -89,7 +106,7 @@ export function setChapterSkipped(text: string, chapters: Chapter[], index: numb
 	const from = line.start + titleStart;
 	const to = line.start + titleEnd;
 
-	if (skipped) {
+	if (marked) {
 		return text.slice(0, from) + SKIP_MARKER + ' ' + text.slice(from);
 	}
 
@@ -152,6 +169,19 @@ export function findNextUnskippedIndex(chapters: Chapter[], index: number): numb
 	}
 
 	return -1;
+}
+
+/**
+ * Whether playback was sent into the skipped chapter at `index` on purpose, so it should play
+ * instead of being skipped: either that chapter was chosen itself, or its parent was.
+ * `optedInIndex` is -1 when nothing was chosen.
+ */
+export function isChosenToPlay(chapters: Chapter[], index: number, optedInIndex: number): boolean {
+	if (index === optedInIndex) return true;
+
+	// Playing a marked chapter covers its sub-items too: they are part of the same section.
+	const parentIndex = chapters[index]?.parentIndex ?? -1;
+	return parentIndex >= 0 && parentIndex === optedInIndex;
 }
 
 /** How far playback has progressed through the chapter at `index`, from 0 to 1. */
