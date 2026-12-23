@@ -20,13 +20,14 @@
 	let list: HTMLOListElement | undefined = $state();
 
 	const groups = $derived(groupChapters(chapters));
+	/** How far playback has got through the active chapter, as a percentage with one decimal. */
+	const percentLabel = $derived(`${(progress * 100).toFixed(1)}%`);
 
-	// Keep the active chapter at the top of the list whenever it, or the list itself, changes.
-	// A sub-item is parked just below its parent's sticky header so the section stays in view.
+	// Keep the active chapter at the top of the list whenever it changes. The chapters themselves
+	// are deliberately not read here: editing the text replaces them all, and marking a chapter
+	// with S must not pull the reader back from wherever they have scrolled to.
 	$effect(() => {
-		const index = activeIndex;
-		const count = chapters.length;
-		if (!list || index < 0 || index >= count) return;
+		if (!list || activeIndex < 0) return;
 
 		const frame = requestAnimationFrame(() => scrollToActive());
 		// Rows above the active one are still resizing during the font-size transition, so
@@ -39,6 +40,7 @@
 		};
 	});
 
+	// A sub-item is parked just below its parent's sticky header so the section stays in view.
 	function scrollToActive(behavior?: ScrollBehavior) {
 		const active = list?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`);
 		if (!list || !active) return;
@@ -94,6 +96,9 @@
 	>
 		<span class="time">{chapter.timestamp}</span>
 		<span class="title">{chapter.title}</span>
+		{#if chapter.index === activeIndex}
+			<span class="percent">{percentLabel}</span>
+		{/if}
 	</button>
 {/snippet}
 
@@ -200,6 +205,8 @@
 		}
 
 		&.active {
+			/* A third column holds the percentage. */
+			grid-template-columns: auto 1fr auto;
 			font-size: 1.25rem;
 			color: var(--color-chapter-active);
 
@@ -214,6 +221,21 @@
 			&::after {
 				width: var(--progress, 0%);
 			}
+		}
+
+		/* How far playback has got through the active chapter, in its bottom inline-end corner.
+		   Aligned to the bottom edge rather than the baseline, so it stays in the corner when
+		   the title wraps onto further lines. */
+		& .percent {
+			align-self: end;
+			/* As wide as `100.0%`, so the title does not re-wrap as the number grows. */
+			min-width: 6ch;
+			font-family: var(--font-mono);
+			font-size: 12px;
+			font-variant-numeric: tabular-nums;
+			text-align: end;
+			white-space: nowrap;
+			color: var(--color-accent-dim);
 		}
 
 		& .time {

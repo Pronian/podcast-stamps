@@ -267,6 +267,32 @@ describe('/player/+page.svelte', () => {
 		await expect.poll(currentVideoTime, { timeout: 8000 }).toBeGreaterThanOrEqual(50);
 	}, 15000);
 
+	it('should show how far the active chapter has progressed, as a percentage', async () => {
+		await render(Page);
+		await loadVideo();
+		await page.getByRole('textbox', { name: 'Chapters' }).fill('0:00:10 A\n0:00:20 B\n0:00:40 C');
+		const percent = () => document.querySelector('.chapter.active .percent')!;
+
+		await page.getByRole('button', { name: '0:00:20 B' }).click();
+		// A regex: the percentage is part of the active chapter's name.
+		const active = page.getByRole('button', { name: /^0:00:20 B/ });
+		await expect.element(active.getByText(/^0\.0%$/)).toBeInTheDocument();
+		// Scoped to the list: the clock under the video shows percentages of its own.
+		expect(document.querySelectorAll('.chapters .percent')).toHaveLength(1);
+
+		// 7.2% of the way through the chapter, which runs from 0:20 to 0:40 — and 35.7% through the
+		// video as a whole, so this tells the chapter's progress apart from the video's.
+		document.querySelector('video')!.currentTime = 21.44;
+		await expect.element(active.getByText(/^7\.2%$/)).toBeInTheDocument();
+		const narrower = percent().getBoundingClientRect().width;
+
+		// The label is a character wider now. The room set aside for it must not grow with it, or
+		// the title would re-wrap partway through a chapter and push the chapters below it down.
+		document.querySelector('video')!.currentTime = 29;
+		await expect.element(active.getByText(/^45\.0%$/)).toBeInTheDocument();
+		expect(percent().getBoundingClientRect().width).toBeCloseTo(narrower, 1);
+	}, 15000);
+
 	it('should adjust the speed with the wheel, the keyboard and a click', async () => {
 		await render(Page);
 		await loadVideo();
@@ -309,6 +335,37 @@ describe('/player/+page.svelte', () => {
 		await expect.element(chapter).not.toHaveClass('skipped');
 		await expect.element(subItem).not.toHaveClass('skipped');
 		await expect.element(textarea).toHaveValue(SAMPLE);
+	}, 15000);
+
+	it('should leave the list where it was scrolled to when S marks a chapter', async () => {
+		await render(Page);
+		await loadVideo();
+		await page
+			.getByRole('textbox', { name: 'Chapters' })
+			.fill(Array.from({ length: 30 }, (_, i) => `0:00:${String(i * 2).padStart(2, '0')} Chapter ${i}`).join('\n'));
+
+		const active = page.getByRole('button', { name: '0:00:50 Chapter 25' });
+		await expect.element(active).toBeInTheDocument();
+		const list = document.querySelector<HTMLElement>('.chapters');
+		expect(list).not.toBeNull();
+
+		// The list follows the active chapter to the top of the view. Give it time to get there
+		// and settle, then scroll back up to the start, away from the active chapter.
+		await active.click();
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		expect(list!.scrollHeight).toBeGreaterThan(list!.clientHeight);
+		expect(list!.scrollTop).toBeGreaterThan(0);
+		list!.scrollTop = 0;
+
+		// A regex, because the marker that S adds becomes part of the button's name.
+		const chapter = page.getByRole('button', { name: /Chapter 2$/ });
+		await chapter.hover();
+		await userEvent.keyboard('s');
+		await expect.element(chapter).toHaveClass('skipped');
+		// Longer than the list used to wait before re-measuring its scroll position.
+		await new Promise((resolve) => setTimeout(resolve, 600));
+
+		expect(list!.scrollTop).toBe(0);
 	}, 15000);
 
 	it('should mark the keyboard-focused chapter for skipping with S', async () => {
