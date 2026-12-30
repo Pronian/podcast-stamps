@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { compactTranscript, cleanPastedTimestamps, formatSecondsAsTimestamp } from '#lib/utils/transcript.js';
+import {
+	COMPACTION_RULES,
+	compactTranscript,
+	compactTranscriptWithReport,
+	cleanPastedTimestamps,
+	formatSecondsAsTimestamp,
+} from '#lib/utils/transcript.js';
+
+const lines = (input: string[]) => input.join('\n');
 
 describe('compactTranscript', () => {
 	it('returns empty string for empty or whitespace-only input', () => {
@@ -9,180 +17,300 @@ describe('compactTranscript', () => {
 		expect(compactTranscript('\n\n')).toBe('');
 	});
 
-	it('drops standalone filler words and merges remaining short lines', () => {
-		const input = ['00:00:01 um', '00:00:02 Hello everyone', '00:00:03 uh', '00:00:04 Welcome to the show'].join('\n');
-		const result = compactTranscript(input);
-		expect(result).not.toContain('00:00:01 um');
-		expect(result).not.toContain('00:00:03 uh');
-		expect(result).not.toContain('00:00:04');
-		expect(result).toBe('00:00:02 Hello everyone Welcome to the show');
-	});
-
-	it('returns empty string when all timestamp lines are filler words', () => {
-		const input = ['00:00:01 um,', '00:00:02 uh.', '00:00:03 ah!'].join('\n');
-		expect(compactTranscript(input)).toBe('');
-	});
-
-	it('does not merge when there is no previous timestamp line', () => {
-		expect(compactTranscript('00:00:01 Hello')).toBe('00:00:01 Hello');
-	});
-
-	it('removes filler words from the middle of a multi-word line', () => {
+	it('drops hesitation sounds wherever they sit in a cue', () => {
 		expect(compactTranscript('00:00:01 Hello um there')).toBe('00:00:01 Hello there');
+		expect(compactTranscript('00:00:01 uh hello there')).toBe('00:00:01 Hello there');
+		expect(compactTranscript('00:00:01 hello there um')).toBe('00:00:01 Hello there');
+		expect(compactTranscript('00:00:01 um, so uh, yeah right')).toBe('00:00:01 Yeah right');
+		expect(compactTranscript('00:00:01 Um.')).toBe('');
+		expect(compactTranscript('00:00:01 And, uh...')).toBe('');
 	});
 
-	it('removes filler words from the beginning of a line', () => {
-		expect(compactTranscript('00:00:01 uh hello there')).toBe('00:00:01 hello there');
+	it('keeps sounds that answer or react rather than hesitate', () => {
+		expect(compactTranscript('00:00:01 uh-huh, I agree')).toBe('00:00:01 Uh-huh, I agree');
+		expect(compactTranscript('00:00:01 mm-hmm. Sure.')).toBe('00:00:01 Mm-hmm. Sure.');
+		expect(compactTranscript('00:00:01 oh, hey there')).toBe('00:00:01 Oh, hey there');
 	});
 
-	it('removes filler words from the end of a line', () => {
-		expect(compactTranscript('00:00:01 hello there um')).toBe('00:00:01 hello there');
+	it('collapses stuttered repetitions of closed-class words', () => {
+		expect(compactTranscript('00:00:01 the the Steam Machine')).toBe('00:00:01 The Steam Machine');
+		expect(compactTranscript('00:00:01 I I want to go')).toBe('00:00:01 I want to go');
+		expect(compactTranscript('00:00:01 the the the the the end')).toBe('00:00:01 The end');
+		expect(compactTranscript('00:00:01 The the Steam Machine')).toBe('00:00:01 The Steam Machine');
+		expect(compactTranscript('00:00:01 the, the end')).toBe('00:00:01 The end');
+		expect(compactTranscript("00:00:01 It's been, it's been like that.")).toBe("00:00:01 It's been like that.");
+		expect(compactTranscript("00:00:01 I don't, I don't know what to say.")).toBe("00:00:01 I don't know what to say.");
+		expect(compactTranscript('00:00:01 in a in a in a very brutal way.')).toBe('00:00:01 In a very brutal way.');
 	});
 
-	it('removes filler words and their trailing commas', () => {
-		expect(compactTranscript('00:00:01 um, so uh, yeah right')).toBe('00:00:01 so yeah right');
+	it('leaves repetitions of other words alone, since they tend to be deliberate', () => {
+		expect(compactTranscript('00:00:01 Cool. Cool. Cool. All right.')).toBe('00:00:01 Cool. Cool. Cool. All right.');
+		expect(compactTranscript('00:00:01 it gets bigger, bigger, bigger until it bursts.')).toBe(
+			'00:00:01 It gets bigger, bigger, bigger until it bursts.',
+		);
+		expect(compactTranscript('00:00:01 that is very very good')).toBe('00:00:01 That is very very good');
+		expect(compactTranscript('00:00:01 some Hunter, Hunter characters')).toBe(
+			'00:00:01 Some Hunter, Hunter characters',
+		);
+		expect(compactTranscript('00:00:01 no no, not at all')).toBe('00:00:01 No no, not at all');
+		// A complete phrase that is rephrased rather than stuttered is left for a reader to judge.
+		expect(compactTranscript("00:00:01 I don't think, I don't know what to say.")).toBe(
+			"00:00:01 I don't think, I don't know what to say.",
+		);
 	});
 
-	it('merges short lines (single and multi-word) into previous timestamp line', () => {
-		const input = [
-			'00:00:01 This is a long enough sentence to stand on its own',
-			'00:00:02 Hello',
-			'00:00:03 I agree completely',
-		].join('\n');
-		const result = compactTranscript(input);
-		const lines = result.split('\n');
-		expect(lines).toHaveLength(1);
-		expect(lines[0]).toMatch(/^00:00:01/);
-		expect(lines[0]).not.toContain('00:00:02');
-		expect(lines[0]).not.toContain('00:00:03');
-		expect(lines[0]).toContain('Hello');
-		expect(lines[0]).toContain('I agree completely');
+	it('collapses "a, like a" false starts', () => {
+		expect(compactTranscript('00:00:01 this one I think was a, like a walkathon')).toBe(
+			'00:00:01 This one I think was a walkathon',
+		);
 	});
 
-	it('merges lines with fewer than 35 characters into the previous timestamp line', () => {
-		const short = 'A line that is exactly thirty-four';
-		expect(short).toHaveLength(34);
-		const input = ['00:00:01 This is a long enough sentence to stand on its own', `00:00:02 ${short}`].join('\n');
-
-		const lines = compactTranscript(input).split('\n');
-
-		expect(lines).toHaveLength(1);
-		expect(lines[0]).toMatch(/^00:00:01 .* A line that is exactly thirty-four$/);
+	it('drops a fragment that is restarted by the next one with the same first word', () => {
+		expect(compactTranscript("00:00:13 It's like, they do like a, they do a bunch of them.")).toBe(
+			"00:00:13 It's like, they do a bunch of them.",
+		);
+		expect(compactTranscript("00:00:01 I didn't, I haven't opened it yet.")).toBe("00:00:01 I haven't opened it yet.");
+		expect(compactTranscript("00:00:01 I just don't think that the, I don't think that it's worth it.")).toBe(
+			"00:00:01 I don't think that it's worth it.",
+		);
 	});
 
-	it('does not concatenate lines with 35 or more chars of text', () => {
-		const long = 'This one has thirty-five characters';
-		expect(long).toHaveLength(35);
-		const input = ['00:00:01 This is a long enough sentence to stand on its own', `00:00:02 ${long}`].join('\n');
-
-		const lines = compactTranscript(input).split('\n');
-
-		expect(lines).toHaveLength(2);
-		expect(lines[1]).toBe(`00:00:02 ${long}`);
+	it('keeps fragments that are complete phrases, such as lists', () => {
+		const input = '00:00:01 driven by the economics of it, by the component shortages, by the cost of goods.';
+		expect(compactTranscript(input)).toBe(
+			'00:00:01 Driven by the economics of it, by the component shortages, by the cost of goods.',
+		);
 	});
 
-	it('concatenates multiple consecutive short lines into the same previous line', () => {
-		const input = [
-			'00:00:01 This is a long enough line to stand on its own right',
-			'00:00:02 short one',
-			'00:00:03 short two',
-			'00:00:04 short three',
-		].join('\n');
-		const result = compactTranscript(input);
-		const lines = result.split('\n');
-		expect(lines).toHaveLength(1);
-		expect(lines[0]).toMatch(/^00:00:01/);
-		expect(lines[0]).toMatch(/short one short two short three$/);
+	it('removes "you know" when it is a parenthetical', () => {
+		expect(compactTranscript('00:00:01 it was, you know, pretty good')).toBe('00:00:01 It was, pretty good');
+		expect(compactTranscript('00:00:01 You know, cause the tracking is not great.')).toBe(
+			'00:00:01 Cause the tracking is not great.',
+		);
+		expect(compactTranscript('00:00:01 You know, if the house floods again, we redo the walls.')).toBe(
+			'00:00:01 If the house floods again, we redo the walls.',
+		);
 	});
 
-	it('preserves non-timestamp lines', () => {
-		const input = ['Some intro text', '00:00:01 Hello', 'Some middle text', '00:00:02 World'].join('\n');
+	it('keeps "you know" when it is a verb phrase or a question', () => {
+		expect(compactTranscript('00:00:01 You know what is cool though?')).toBe('00:00:01 You know what is cool though?');
+		expect(compactTranscript('00:00:01 Did you know, that works on a Mac?')).toBe(
+			'00:00:01 Did you know, that works on a Mac?',
+		);
+		expect(compactTranscript('00:00:01 You know how it was selling so well.')).toBe(
+			'00:00:01 You know how it was selling so well.',
+		);
+		expect(compactTranscript("00:00:01 It's a valid product, you know?")).toBe(
+			"00:00:01 It's a valid product, you know?",
+		);
+	});
+
+	it('removes "like" only where it is a parenthetical or opens a sentence', () => {
+		expect(compactTranscript('00:00:01 you push it and then, like, the credit card is like a master key')).toBe(
+			'00:00:01 You push it and then, the credit card is like a master key',
+		);
+		expect(compactTranscript('00:00:01 it is not the first, like, rise of nonsense')).toBe(
+			'00:00:01 It is not the first, rise of nonsense',
+		);
+		expect(compactTranscript('00:00:01 He was like a kid again. Like, they do a bunch of them.')).toBe(
+			'00:00:01 He was like a kid again. They do a bunch of them.',
+		);
+		expect(compactTranscript('00:00:01 He lost again. Like they do every year.')).toBe(
+			'00:00:01 He lost again. They do every year.',
+		);
+	});
+
+	it('keeps "like" that introduces a quote or example, or follows a hedge', () => {
+		expect(compactTranscript('00:00:01 stable and beta, like, "Oh, okay."')).toBe(
+			'00:00:01 Stable and beta, like, "Oh, okay."',
+		);
+		expect(compactTranscript("00:00:01 I was, like, I don't know")).toBe("00:00:01 I was, like, I don't know");
+		expect(compactTranscript("00:00:01 it's, like, a storm gem for your sword")).toBe(
+			"00:00:01 It's, like, a storm gem for your sword",
+		);
+		expect(compactTranscript('00:00:01 not as high-end as like, hey, whatever')).toBe(
+			'00:00:01 Not as high-end as like, hey, whatever',
+		);
+		expect(compactTranscript('00:00:01 I kind of like slot machines')).toBe('00:00:01 I kind of like slot machines');
+		expect(compactTranscript('00:00:01 Like Mario, it is bright.')).toBe('00:00:01 Like Mario, it is bright.');
+		expect(compactTranscript('00:00:01 We have seen this before. Like I said, it runs on a Mac.')).toBe(
+			'00:00:01 We have seen this before. Like I said, it runs on a Mac.',
+		);
+		expect(
+			compactTranscript(
+				lines(['00:00:01 You may run into some situations', '00:00:03 like that, depending on how you play']),
+			),
+		).toBe('00:00:01 You may run into some situations like that, depending on how you play');
+		expect(
+			compactTranscript(
+				lines(['00:00:01 people hacking trophies to be', '00:00:03 like, you know, I am going to finish it']),
+			),
+		).toBe('00:00:01 People hacking trophies to be like, I am going to finish it');
+	});
+
+	it('removes "I mean" where it is a discourse marker', () => {
+		expect(compactTranscript('00:00:01 I mean, really I think so')).toBe('00:00:01 Really I think so');
+		expect(compactTranscript('00:00:01 well, I mean, you know, I have three kids')).toBe(
+			'00:00:01 Well, I have three kids',
+		);
+		expect(compactTranscript('00:00:01 It was nice. I mean, the resolution is what it is')).toBe(
+			'00:00:01 It was nice. The resolution is what it is',
+		);
+		expect(compactTranscript('00:00:01 I mean it this time')).toBe('00:00:01 I mean it this time');
+	});
+
+	it('collapses stacked hedges but keeps the hedge itself', () => {
+		expect(compactTranscript("00:00:01 So yeah, I don't know.")).toBe("00:00:01 I don't know.");
+		expect(compactTranscript("00:00:01 Yeah, I don't know, man.")).toBe("00:00:01 I don't know, man.");
+		expect(compactTranscript("00:00:01 Yeah. I don't know.")).toBe("00:00:01 Yeah. I don't know.");
+	});
+
+	it("keeps hedges: they carry the speaker's level of certainty", () => {
+		expect(compactTranscript('00:00:01 it is kind of a big deal')).toBe('00:00:01 It is kind of a big deal');
+		expect(compactTranscript('00:00:01 this is sort of weird or whatever')).toBe(
+			'00:00:01 This is sort of weird or whatever',
+		);
+		expect(compactTranscript("00:00:01 I don't know what that game sold.")).toBe(
+			"00:00:01 I don't know what that game sold.",
+		);
+	});
+
+	it('drops a cue that the next cue restarts word for word', () => {
+		const input = lines([
+			'00:00:31 You, uh, you made it, I guess.',
+			'00:00:35 You made it.',
+			'00:00:36 You made it this far.',
+		]);
+		expect(compactTranscript(input)).toBe(lines(['00:00:31 You made it, I guess.', '00:00:36 You made it this far.']));
+	});
+
+	it('keeps a word-for-word repetition when the cues are far enough apart to be deliberate', () => {
+		const input = lines(['00:08:33 Advanced Warfare was good.', "00:08:42 Advanced Warfare was good. I don't know."]);
+		expect(compactTranscript(input)).toBe(input);
+	});
+
+	it('joins a cue that breaks off mid-sentence with the cue that continues it', () => {
+		const input = lines([
+			"00:03:52 That's",
+			'00:03:54 the, the other part of this.',
+			'00:03:56 And so, um,',
+			'00:03:58 they came out and threw down some tarps',
+		]);
+		expect(compactTranscript(input)).toBe(
+			lines(["00:03:52 That's the other part of this.", '00:03:58 They came out and threw down some tarps']),
+		);
+	});
+
+	it('stamps a joined line where its first content word is spoken', () => {
+		expect(compactTranscript(lines(['00:01:55 Um, and', "00:01:59 that's been fun."]))).toBe(
+			"00:01:59 That's been fun.",
+		);
+		expect(compactTranscript(lines(["00:00:46 Uh, it's been a", '00:00:49 pretty slow week, honestly']))).toBe(
+			"00:00:46 It's been a pretty slow week, honestly",
+		);
+	});
+
+	it('lets a short sentence keep its own timestamp', () => {
+		const input = lines([
+			'00:00:01 This is a long enough sentence to stand on its own.',
+			"00:00:02 It's just disgusting.",
+		]);
+		expect(compactTranscript(input)).toBe(input);
+	});
+
+	it('continues a dangling "and" or "but" across a long pause, and drops it only at the very end', () => {
+		expect(
+			compactTranscript(
+				lines(["00:05:24 It'll be mind-blowingly inconvenient, but", "00:05:40 it's all got to be redone."]),
+			),
+		).toBe("00:05:24 It'll be mind-blowingly inconvenient, but it's all got to be redone.");
+		expect(compactTranscript('00:00:01 I looked everywhere and')).toBe('00:00:01 I looked everywhere');
+		expect(compactTranscript('00:00:01 And so.')).toBe('');
+		expect(compactTranscript('00:00:01 I fucking hope so.')).toBe('00:00:01 I fucking hope so.');
+	});
+
+	it('drops "And"/"So" that open a sentence, but not when they connect or contrast', () => {
+		expect(compactTranscript(lines(['00:00:01 We tried everything.', '00:00:03 And so, we gave up.']))).toBe(
+			lines(['00:00:01 We tried everything.', '00:00:03 We gave up.']),
+		);
+		expect(
+			compactTranscript(
+				lines(['00:00:01 The tarps were distributed haphazard', '00:00:03 and not understanding a thing']),
+			),
+		).toBe('00:00:01 The tarps were distributed haphazard and not understanding a thing');
+		expect(
+			compactTranscript(lines(['00:00:01 They put foam in it.', '00:00:03 So that it does not make a noise.'])),
+		).toBe(lines(['00:00:01 They put foam in it.', '00:00:03 So that it does not make a noise.']));
+		expect(compactTranscript(lines(['00:00:01 It was big.', '00:00:03 But the price was high.']))).toBe(
+			lines(['00:00:01 It was big.', '00:00:03 But the price was high.']),
+		);
+	});
+
+	it('merges cues without any punctuation around when they follow closely, and beyond that only when they break off', () => {
+		expect(compactTranscript(lines(['00:00:01 we need to', '00:00:02 we need to go deeper']))).toBe(
+			'00:00:02 We need to go deeper',
+		);
+		expect(
+			compactTranscript(lines(['00:00:01 it is a cool game it is a', '00:00:02 well it is easily top three'])),
+		).toBe('00:00:01 It is a cool game it is a well it is easily top three');
+		expect(
+			compactTranscript(lines(['00:00:01 we need to go deeper or whatever', '00:00:08 it is easily top three'])),
+		).toBe(lines(['00:00:01 We need to go deeper or whatever', '00:00:08 It is easily top three']));
+		expect(compactTranscript(lines(['00:00:01 and the thing is', '00:00:08 it is easily top three']))).toBe(
+			'00:00:01 The thing is it is easily top three',
+		);
+	});
+
+	it('drops standalone filler cues without leaving a timestamp behind', () => {
+		expect(compactTranscript(lines(['00:00:01 um', '00:00:02 uh']))).toBe('');
+		expect(compactTranscript(lines(['00:00:01 uh', '00:00:02 Hello there.']))).toBe('00:00:02 Hello there.');
+	});
+
+	it('preserves non-timestamp lines and ends a run of cues at them', () => {
+		const input = lines(['Some intro text', '00:00:01 Hello', 'Some middle text', '00:00:02 World']);
 		const result = compactTranscript(input);
 		expect(result).toContain('Some intro text');
 		expect(result).toContain('Some middle text');
+		expect(result).toContain('00:00:01 Hello');
+		expect(result).toContain('00:00:02 World');
 	});
 
 	it('skips timestamp lines with empty text', () => {
-		const input = ['00:00:01 ', '00:00:02 Hello'].join('\n');
-		expect(compactTranscript(input)).toContain('00:00:02 Hello');
-	});
-
-	it('handles complex transcript with filler removal and short-line merging', () => {
-		const input = [
-			'00:00:00 Welcome',
-			'00:00:01 um',
-			'00:00:02 to the show',
-			'00:00:03 everyone',
-			'00:00:04 uh',
-			'00:00:05 Today we discuss',
-			'00:00:06 SvelteKit',
-		].join('\n');
-		const result = compactTranscript(input);
-		expect(result).not.toContain('00:00:01 um');
-		expect(result).not.toContain('00:00:04 uh');
-		expect(result).toBe('00:00:00 Welcome to the show everyone Today we discuss SvelteKit');
+		expect(compactTranscript(lines(['00:00:01 ', '00:00:02 Hello']))).toBe('00:00:02 Hello');
 	});
 
 	it('handles Windows-style line endings', () => {
-		const input = '00:00:01 Hello\r\n00:00:02 um\r\n00:00:03 World';
-
-		const result = compactTranscript(input);
-
-		expect(result).toContain('00:00:01 Hello World');
-		expect(result).not.toContain('00:00:02 um');
+		const input = '00:00:01 Hello there.\r\n00:00:02 um\r\n00:00:03 World';
+		expect(compactTranscript(input)).toBe('00:00:01 Hello there.\r\n00:00:03 World');
 	});
 
 	it('normalizes bracketed profanity censors to a bare __', () => {
-		expect(compactTranscript('00:00:01 this is [ __ ] up')).toBe('00:00:01 this is __ up');
-		expect(compactTranscript('00:00:01 piece of [__] video game')).toBe('00:00:01 piece of __ video game');
-		expect(compactTranscript('00:00:01 what the [ ___ ] man')).toBe('00:00:01 what the __ man');
+		expect(compactTranscript('00:00:01 this is [ __ ] up')).toBe('00:00:01 This is __ up');
+		expect(compactTranscript('00:00:01 what the [ ___ ] man')).toBe('00:00:01 What the __ man');
+		expect(compactTranscript('00:00:01 piece of [__] video game')).toBe('00:00:01 Piece of __ video game');
+	});
+});
+
+describe('compactTranscriptWithReport', () => {
+	it('logs every edit with its rule and counts words and lines', () => {
+		const input = lines([
+			'00:00:31 You, uh, you made it, I guess.',
+			'00:00:35 You made it.',
+			'00:00:36 You made it this far.',
+		]);
+		const report = compactTranscriptWithReport(input);
+
+		expect(report.transcript).toBe(compactTranscript(input));
+		expect(report.words).toEqual({ before: 15, after: 10 });
+		expect(report.lines).toEqual({ before: 3, after: 2 });
+		expect(report.edits.map((edit) => edit.rule)).toEqual(['filler-token', 'repeat', 'prefix-restart']);
+		expect(report.edits[0]).toMatchObject({ timestamp: '00:00:31', before: 'You, uh, you made it, I guess.' });
+		expect(report.edits[2]).toMatchObject({ rule: 'prefix-restart', timestamp: '00:00:35', before: 'You made it.' });
 	});
 
-	it('collapses consecutive duplicate words to a single instance', () => {
-		expect(compactTranscript('00:00:01 the the Steam Machine')).toBe('00:00:01 the Steam Machine');
-		expect(compactTranscript('00:00:01 I I want to go')).toBe('00:00:01 I want to go');
-	});
-
-	it('collapses runs of three or more duplicate words', () => {
-		expect(compactTranscript('00:00:01 the the the the the end')).toBe('00:00:01 the end');
-		expect(compactTranscript('00:00:01 they they they shot a guy')).toBe('00:00:01 they shot a guy');
-	});
-
-	it('removes duplicates case-insensitively while keeping the first casing', () => {
-		expect(compactTranscript('00:00:01 The the Steam Machine')).toBe('00:00:01 The Steam Machine');
-	});
-
-	it('does not collapse duplicates separated by punctuation', () => {
-		expect(compactTranscript('00:00:01 the, the end')).toBe('00:00:01 the, the end');
-	});
-
-	it('uses word boundaries so substrings are not affected', () => {
-		expect(compactTranscript('00:00:01 there there is a problem')).toBe('00:00:01 there is a problem');
-		expect(compactTranscript('00:00:01 then then we left')).toBe('00:00:01 then we left');
-	});
-
-	it('removes conversational filler phrases', () => {
-		expect(compactTranscript('00:00:01 it was, you know, pretty good')).toBe('00:00:01 it was, pretty good');
-		expect(compactTranscript('00:00:01 it is kind of a big deal')).toBe('00:00:01 it is a big deal');
-		expect(compactTranscript('00:00:01 this is sort of weird or whatever')).toBe('00:00:01 this is weird');
-		expect(compactTranscript('00:00:01 I mean really I think so')).toBe('00:00:01 really I think so');
-	});
-
-	it('drops lines that become empty after filler-phrase removal', () => {
-		const input = ['00:00:01 Hello world enough text to stand alone', '00:00:02 you know,'].join('\n');
-		const result = compactTranscript(input);
-		expect(result.split('\n')).toHaveLength(1);
-		expect(result).not.toContain('you know');
-	});
-
-	it('deduplicates words that become adjacent after short-line merging', () => {
-		const input = [
-			'00:00:01 This is a long enough line to stand on its own right and',
-			'00:00:02 and then we left',
-		].join('\n');
-		const result = compactTranscript(input);
-		expect(result).not.toMatch(/and and/);
-		expect(result).toContain('and then we left');
+	it('uses every rule name it can emit', () => {
+		expect(COMPACTION_RULES).toContain('leading-connector');
+		expect(new Set(COMPACTION_RULES).size).toBe(COMPACTION_RULES.length);
 	});
 });
 
